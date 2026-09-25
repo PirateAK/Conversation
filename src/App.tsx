@@ -419,15 +419,18 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
   const roomsRef = useRef<Room[]>([])
   const selectedRef = useRef<number | null>(null)
 
-  const [rooms, setRooms] = useState<Room[]>([
-    {
-      q: 0, r: 0,
-      title: 'Central Nexus',
-      botIndex: 0,
-      topic: EXPERTISE_TOPICS[bots[0].expertise] ?? bots[0].expertise,
+  const [rooms, setRooms] = useState<Room[]>(() => {
+    // Starting positions: center + adjacent neighbors for each extra bot
+    const startPositions: [number, number][] = [[0, 0], [1, 0], [0, -1], [-1, 1]]
+    return bots.map((bot, i) => ({
+      q: startPositions[i][0],
+      r: startPositions[i][1],
+      title: i === 0 ? 'Central Nexus' : `${bot.name}'s Annex`,
+      botIndex: i,
+      topic: EXPERTISE_TOPICS[bot.expertise] ?? bot.expertise,
       chatHistory: [],
-    },
-  ])
+    }))
+  })
   roomsRef.current = rooms
 
   const [selectedRoom, setSelectedRoom] = useState<number | null>(null)
