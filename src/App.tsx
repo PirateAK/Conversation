@@ -333,11 +333,91 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 // ─── Main Canvas World ────────────────────────────────────────────────────────
 
+interface DragState {
+  roomIndex: number
+  startMouseX: number
+  startMouseY: number
+  mouseX: number
+  mouseY: number
+  hasMoved: boolean
+}
+
+function drawRoomHex(
+  ctx: CanvasRenderingContext2D,
+  x: number, y: number,
+  room: Room,
+  bot: Bot | undefined,
+  isSelected: boolean,
+  alpha: number,
+) {
+  ctx.save()
+  ctx.globalAlpha = alpha
+
+  if (isSelected) {
+    drawHex(ctx, x, y, HEX_R + 6)
+    ctx.fillStyle = 'rgba(56,189,248,0.12)'
+    ctx.fill()
+  }
+
+  drawHex(ctx, x, y, HEX_R - 2)
+  const hexGrad = ctx.createRadialGradient(x, y - 10, 0, x, y, HEX_R)
+  hexGrad.addColorStop(0, isSelected ? '#1d3a52' : '#1a2840')
+  hexGrad.addColorStop(1, isSelected ? '#0f2235' : '#0d1b2e')
+  ctx.fillStyle = hexGrad
+  ctx.fill()
+
+  ctx.strokeStyle = isSelected ? 'rgba(56,189,248,0.9)' : 'rgba(56,189,248,0.25)'
+  ctx.lineWidth = isSelected ? 2 : 1
+  ctx.stroke()
+
+  drawHex(ctx, x, y, HEX_R * 0.7)
+  ctx.strokeStyle = isSelected ? 'rgba(56,189,248,0.2)' : 'rgba(56,189,248,0.08)'
+  ctx.lineWidth = 1
+  ctx.stroke()
+
+  const indicatorColors: Record<string, string> = {
+    Analytical: '#38bdf8', Idealistic: '#a78bfa', Skeptical: '#f59e0b',
+  }
+  const dotColor = indicatorColors[bot?.personality ?? 'Analytical'] ?? '#38bdf8'
+
+  ctx.beginPath()
+  ctx.arc(x, y - HEX_R * 0.52, 4, 0, Math.PI * 2)
+  ctx.fillStyle = dotColor
+  ctx.fill()
+
+  ctx.fillStyle = isSelected ? '#e2e8f0' : '#94a3b8'
+  ctx.font = `600 11px "Orbitron", sans-serif`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  const words = room.title.split(' ')
+  const lines: string[] = []
+  let cur = ''
+  words.forEach(w => {
+    const test = cur ? `${cur} ${w}` : w
+    if (ctx.measureText(test).width > HEX_R * 1.4) { if (cur) lines.push(cur); cur = w }
+    else cur = test
+  })
+  if (cur) lines.push(cur)
+  const lineH = 14
+  const totalH = lines.length * lineH
+  lines.forEach((line, li) => ctx.fillText(line, x, y - totalH / 2 + li * lineH + lineH / 2))
+
+  if (bot) {
+    ctx.fillStyle = dotColor
+    ctx.font = `500 9px "JetBrains Mono", monospace`
+    ctx.fillText(bot.name.toUpperCase(), x, y + HEX_R * 0.48)
+  }
+
+  ctx.restore()
+}
+
 function World({ player, bots }: { player: Player; bots: Bot[] }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const animRef = useRef<number>(0)
-  const centerRef = useRef({ x: 0, y: 0 })
   const hoveredRef = useRef<{ q: number; r: number; type: 'room' | 'placer' } | null>(null)
+  const dragRef = useRef<DragState | null>(null)
+  const roomsRef = useRef<Room[]>([])
+  const selectedRef = useRef<number | null>(null)
 
   const [rooms, setRooms] = useState<Room[]>([
     {
@@ -348,15 +428,16 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
       chatHistory: [],
     },
   ])
+  roomsRef.current = rooms
 
   const [selectedRoom, setSelectedRoom] = useState<number | null>(null)
+  selectedRef.current = selectedRoom
+
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [chatInput, setChatInput] = useState('')
   const [typing, setTyping] = useState(false)
   const chatLogRef = useRef<HTMLDivElement>(null)
-  const [, forceRender] = useState(0)
 
-  // Compute placer nodes
   function getPlacers(currentRooms: Room[]): { q: number; r: number }[] {
     if (currentRooms.length >= MAX_ROOMS) return []
     const occupied = new Set(currentRooms.map(r => hexKey(r.q, r.r)))
@@ -381,18 +462,15 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
     const ctx = canvas.getContext('2d')!
     const W = canvas.width, H = canvas.height
     const cx = W / 2, cy = H / 2
-    centerRef.current = { cx, cy } as never
 
     ctx.clearRect(0, 0, W, H)
 
-    // Background
     const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(W, H) * 0.6)
     grad.addColorStop(0, '#0f172a')
     grad.addColorStop(1, '#0b0f19')
     ctx.fillStyle = grad
     ctx.fillRect(0, 0, W, H)
 
-    // Subtle grid dots
     ctx.fillStyle = 'rgba(56,189,248,0.04)'
     for (let x = 0; x < W; x += 40) {
       for (let y = 0; y < H; y += 40) {
@@ -402,110 +480,100 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
       }
     }
 
-    const currentRooms = rooms
+    const currentRooms = roomsRef.current
+    const drag = dragRef.current
+    const isDragging = drag !== null && drag.hasMoved
     const placers = getPlacers(currentRooms)
     const hov = hoveredRef.current
+    const selIdx = selectedRef.current
 
-    // Draw placer nodes
-    placers.forEach(({ q, r }) => {
-      const { x, y } = hexToPixel(q, r, cx, cy)
-      const isHov = hov?.type === 'placer' && hov.q === q && hov.r === r
-      const pr = HEX_R * 0.55
+    // Drop target: hex under cursor while dragging
+    let dropTargetQ: number | null = null
+    let dropTargetR: number | null = null
+    if (isDragging && drag) {
+      const th = pixelToHex(drag.mouseX, drag.mouseY, cx, cy)
+      const draggedRoom = currentRooms[drag.roomIndex]
+      if (!(th.q === draggedRoom.q && th.r === draggedRoom.r)) {
+        dropTargetQ = th.q
+        dropTargetR = th.r
+      }
+    }
 
-      drawHex(ctx, x, y, pr)
-      ctx.fillStyle = isHov ? 'rgba(34,197,94,0.18)' : 'rgba(34,197,94,0.07)'
+    // Drop target highlight
+    if (dropTargetQ !== null && dropTargetR !== null) {
+      const { x, y } = hexToPixel(dropTargetQ, dropTargetR, cx, cy)
+      drawHex(ctx, x, y, HEX_R + 4)
+      ctx.fillStyle = 'rgba(56,189,248,0.14)'
       ctx.fill()
-      ctx.strokeStyle = isHov ? 'rgba(34,197,94,0.9)' : 'rgba(34,197,94,0.35)'
-      ctx.lineWidth = 1
+      ctx.strokeStyle = 'rgba(56,189,248,0.7)'
+      ctx.lineWidth = 2
+      ctx.setLineDash([6, 4])
       ctx.stroke()
+      ctx.setLineDash([])
+    }
 
-      // "+" symbol
-      ctx.fillStyle = isHov ? '#4ade80' : 'rgba(34,197,94,0.6)'
-      ctx.font = `${isHov ? 'bold ' : ''}18px "Inter", sans-serif`
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      ctx.fillText('+', x, y)
-    })
+    // Placer nodes (hide if dragging)
+    if (!isDragging) {
+      placers.forEach(({ q, r }) => {
+        const { x, y } = hexToPixel(q, r, cx, cy)
+        const isHov = hov?.type === 'placer' && hov.q === q && hov.r === r
+        const pr = HEX_R * 0.55
+        drawHex(ctx, x, y, pr)
+        ctx.fillStyle = isHov ? 'rgba(34,197,94,0.18)' : 'rgba(34,197,94,0.07)'
+        ctx.fill()
+        ctx.strokeStyle = isHov ? 'rgba(34,197,94,0.9)' : 'rgba(34,197,94,0.35)'
+        ctx.lineWidth = 1
+        ctx.stroke()
+        ctx.fillStyle = isHov ? '#4ade80' : 'rgba(34,197,94,0.6)'
+        ctx.font = `${isHov ? 'bold ' : ''}18px "Inter", sans-serif`
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.fillText('+', x, y)
+      })
+    }
 
-    // Draw rooms
+    // Static rooms
     currentRooms.forEach((room, idx) => {
+      if (isDragging && drag && idx === drag.roomIndex) return // skip — drawn as float
       const { x, y } = hexToPixel(room.q, room.r, cx, cy)
-      const isSelected = selectedRoom === idx
-      const isHov = hov?.type === 'room' && hov.q === room.q && hov.r === room.r
+      const isSelected = selIdx === idx
+      const isHov = !isDragging && hov?.type === 'room' && hov.q === room.q && hov.r === room.r
 
-      // Outer glow
-      if (isSelected || isHov) {
+      if (isHov && !isSelected) {
         drawHex(ctx, x, y, HEX_R + 6)
-        ctx.fillStyle = isSelected ? 'rgba(56,189,248,0.12)' : 'rgba(56,189,248,0.06)'
+        ctx.fillStyle = 'rgba(56,189,248,0.06)'
         ctx.fill()
       }
-
-      // Hex fill
-      drawHex(ctx, x, y, HEX_R - 2)
-      const hexGrad = ctx.createRadialGradient(x, y - 10, 0, x, y, HEX_R)
-      hexGrad.addColorStop(0, isSelected ? '#1d3a52' : '#1a2840')
-      hexGrad.addColorStop(1, isSelected ? '#0f2235' : '#0d1b2e')
-      ctx.fillStyle = hexGrad
-      ctx.fill()
-
-      // Hex border
-      ctx.strokeStyle = isSelected
-        ? 'rgba(56,189,248,0.9)'
-        : isHov ? 'rgba(56,189,248,0.6)' : 'rgba(56,189,248,0.25)'
-      ctx.lineWidth = isSelected ? 2 : 1
-      ctx.stroke()
-
-      // Inner hex accent
-      drawHex(ctx, x, y, HEX_R * 0.7)
-      ctx.strokeStyle = isSelected ? 'rgba(56,189,248,0.2)' : 'rgba(56,189,248,0.08)'
-      ctx.lineWidth = 1
-      ctx.stroke()
-
-      // Bot index indicator
-      const bot = bots[room.botIndex]
-      const indicatorColors: Record<string, string> = {
-        Analytical: '#38bdf8', Idealistic: '#a78bfa', Skeptical: '#f59e0b'
-      }
-      const dotColor = indicatorColors[bot?.personality ?? 'Analytical'] ?? '#38bdf8'
-      ctx.beginPath()
-      ctx.arc(x, y - HEX_R * 0.52, 4, 0, Math.PI * 2)
-      ctx.fillStyle = dotColor
-      ctx.fill()
-
-      // Room title
-      ctx.fillStyle = isSelected ? '#e2e8f0' : '#94a3b8'
-      ctx.font = `600 11px "Orbitron", sans-serif`
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      // Word wrap title
-      const words = room.title.split(' ')
-      const lines: string[] = []
-      let current = ''
-      words.forEach(w => {
-        const test = current ? `${current} ${w}` : w
-        if (ctx.measureText(test).width > HEX_R * 1.4) {
-          if (current) lines.push(current)
-          current = w
-        } else { current = test }
-      })
-      if (current) lines.push(current)
-      const lineH = 14
-      const totalH = lines.length * lineH
-      lines.forEach((line, li) => {
-        ctx.fillText(line, x, y - totalH / 2 + li * lineH + lineH / 2)
-      })
-
-      // Bot name below
-      if (bot) {
-        ctx.fillStyle = dotColor
-        ctx.font = `500 9px "JetBrains Mono", monospace`
-        ctx.fillText(bot.name.toUpperCase(), x, y + HEX_R * 0.48)
-      }
+      drawRoomHex(ctx, x, y, room, bots[room.botIndex], isSelected, 1)
     })
 
-    // Store center for hit testing
-    ;(centerRef as React.MutableRefObject<{ x: number; y: number }>).current = { x: cx, y: cy }
-  }, [rooms, selectedRoom, bots])
+    // Ghost at original position while dragging
+    if (isDragging && drag) {
+      const ghost = currentRooms[drag.roomIndex]
+      const { x, y } = hexToPixel(ghost.q, ghost.r, cx, cy)
+      drawHex(ctx, x, y, HEX_R - 2)
+      ctx.fillStyle = 'rgba(56,189,248,0.04)'
+      ctx.fill()
+      ctx.strokeStyle = 'rgba(56,189,248,0.2)'
+      ctx.lineWidth = 1
+      ctx.setLineDash([5, 5])
+      ctx.stroke()
+      ctx.setLineDash([])
+    }
+
+    // Floating dragged hex
+    if (isDragging && drag) {
+      const room = currentRooms[drag.roomIndex]
+      drawRoomHex(ctx, drag.mouseX, drag.mouseY, room, bots[room.botIndex], false, 0.88)
+      // Subtle lift shadow
+      ctx.save()
+      ctx.globalAlpha = 0.18
+      drawHex(ctx, drag.mouseX, drag.mouseY + 6, HEX_R - 2)
+      ctx.fillStyle = '#000'
+      ctx.fill()
+      ctx.restore()
+    }
+  }, [bots])
 
   // Resize handler
   const resize = useCallback(() => {
@@ -525,71 +593,152 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
     return () => window.removeEventListener('resize', resize)
   }, [resize])
 
-  useEffect(() => { draw() }, [draw])
+  useEffect(() => { draw() }, [draw, rooms, selectedRoom])
 
-  // Mouse interaction
-  function getHitTarget(e: React.MouseEvent<HTMLCanvasElement>) {
+  // ─── Hit testing ─────────────────────────────────────────────────────────
+
+  function canvasCoords(e: React.MouseEvent<HTMLCanvasElement>) {
     const rect = canvasRef.current!.getBoundingClientRect()
-    const mx = e.clientX - rect.left
-    const my = e.clientY - rect.top
-    const cx = rect.width / 2
-    const cy = rect.height / 2
+    return { mx: e.clientX - rect.left, my: e.clientY - rect.top, cx: rect.width / 2, cy: rect.height / 2 }
+  }
+
+  function getRoomAt(q: number, r: number) {
+    return roomsRef.current.findIndex(rm => rm.q === q && rm.r === r)
+  }
+
+  // ─── Mouse handlers ───────────────────────────────────────────────────────
+
+  function handleMouseDown(e: React.MouseEvent<HTMLCanvasElement>) {
+    const { mx, my, cx, cy } = canvasCoords(e)
     const { q, r } = pixelToHex(mx, my, cx, cy)
-
-    const room = rooms.findIndex(rm => rm.q === q && rm.r === r)
-    if (room !== -1) return { type: 'room' as const, q, r, roomIndex: room }
-
-    const placers = getPlacers(rooms)
-    const placer = placers.find(p => p.q === q && p.r === r)
-    if (placer) return { type: 'placer' as const, q, r }
-
-    return null
+    const roomIndex = getRoomAt(q, r)
+    if (roomIndex === -1) return
+    dragRef.current = { roomIndex, startMouseX: mx, startMouseY: my, mouseX: mx, mouseY: my, hasMoved: false }
   }
 
   function handleMouseMove(e: React.MouseEvent<HTMLCanvasElement>) {
-    const hit = getHitTarget(e)
+    const { mx, my, cx, cy } = canvasCoords(e)
     const canvas = canvasRef.current!
-    if (hit) {
-      canvas.style.cursor = 'pointer'
-      hoveredRef.current = hit ? { q: hit.q, r: hit.r, type: hit.type } : null
-    } else {
-      canvas.style.cursor = 'default'
-      hoveredRef.current = null
+
+    if (dragRef.current) {
+      const d = dragRef.current
+      const dist = Math.hypot(mx - d.startMouseX, my - d.startMouseY)
+      if (dist > 8) d.hasMoved = true
+      d.mouseX = mx
+      d.mouseY = my
+      canvas.style.cursor = d.hasMoved ? 'grabbing' : 'grab'
+      cancelAnimationFrame(animRef.current)
+      animRef.current = requestAnimationFrame(draw)
+      return
     }
+
+    const { q, r } = pixelToHex(mx, my, cx, cy)
+    const roomIdx = getRoomAt(q, r)
+    const placers = getPlacers(roomsRef.current)
+    const isRoom = roomIdx !== -1
+    const isPlacer = placers.some(p => p.q === q && p.r === r)
+
+    hoveredRef.current = isRoom
+      ? { q, r, type: 'room' }
+      : isPlacer ? { q, r, type: 'placer' } : null
+    canvas.style.cursor = (isRoom || isPlacer) ? 'pointer' : 'default'
+
     cancelAnimationFrame(animRef.current)
     animRef.current = requestAnimationFrame(draw)
   }
 
+  function handleMouseUp(e: React.MouseEvent<HTMLCanvasElement>) {
+    const drag = dragRef.current
+    dragRef.current = null
+    const canvas = canvasRef.current!
+    canvas.style.cursor = 'default'
+
+    const { mx, my, cx, cy } = canvasCoords(e)
+
+    if (!drag) return
+
+    if (!drag.hasMoved) {
+      // Treat as click
+      const { q, r } = pixelToHex(mx, my, cx, cy)
+      const roomIdx = getRoomAt(q, r)
+      if (roomIdx !== -1) {
+        setSelectedRoom(roomIdx)
+        setSidebarOpen(true)
+      } else {
+        const placers = getPlacers(roomsRef.current)
+        const placer = placers.find(p => {
+          const ph = pixelToHex(mx, my, cx, cy)
+          return p.q === ph.q && p.r === ph.r
+        })
+        if (placer && roomsRef.current.length < MAX_ROOMS) {
+          buildRoom(placer.q, placer.r)
+        } else {
+          setSidebarOpen(false)
+          setSelectedRoom(null)
+        }
+      }
+      draw()
+      return
+    }
+
+    // Finalize drag
+    const target = pixelToHex(drag.mouseX, drag.mouseY, cx, cy)
+    const draggedRoom = roomsRef.current[drag.roomIndex]
+    if (target.q === draggedRoom.q && target.r === draggedRoom.r) {
+      draw(); return
+    }
+
+    const swapIdx = getRoomAt(target.q, target.r)
+
+    setRooms(prev => {
+      const next = prev.map(r => ({ ...r }))
+      if (swapIdx !== -1) {
+        // Swap positions
+        const tmp = { q: next[drag.roomIndex].q, r: next[drag.roomIndex].r }
+        next[drag.roomIndex].q = next[swapIdx].q
+        next[drag.roomIndex].r = next[swapIdx].r
+        next[swapIdx].q = tmp.q
+        next[swapIdx].r = tmp.r
+      } else {
+        // Move to empty hex
+        next[drag.roomIndex].q = target.q
+        next[drag.roomIndex].r = target.r
+      }
+      return next
+    })
+  }
+
   function handleMouseLeave() {
+    dragRef.current = null
     hoveredRef.current = null
     canvasRef.current!.style.cursor = 'default'
     cancelAnimationFrame(animRef.current)
     animRef.current = requestAnimationFrame(draw)
   }
 
-  function handleClick(e: React.MouseEvent<HTMLCanvasElement>) {
-    const hit = getHitTarget(e)
-    if (!hit) {
+  function buildRoom(q: number, r: number) {
+    const nextBotIndex = Math.min(roomsRef.current.length, bots.length - 1)
+    const bot = bots[nextBotIndex]
+    const newRoom: Room = {
+      q, r,
+      title: `${bot.name}'s Annex`,
+      botIndex: nextBotIndex,
+      topic: EXPERTISE_TOPICS[bot.expertise] ?? bot.expertise,
+      chatHistory: [],
+    }
+    setRooms(prev => [...prev, newRoom])
+  }
+
+  function handleCanvasClick(e: React.MouseEvent<HTMLCanvasElement>) {
+    // Placer clicks handled in mouseUp for non-drag; this catches background clicks
+    const { mx, my, cx, cy } = canvasCoords(e)
+    const { q, r } = pixelToHex(mx, my, cx, cy)
+    const roomIdx = getRoomAt(q, r)
+    const placers = getPlacers(roomsRef.current)
+    const isPlacer = placers.some(p => p.q === q && p.r === r)
+    if (roomIdx === -1 && !isPlacer) {
       setSidebarOpen(false)
       setSelectedRoom(null)
-      return
-    }
-
-    if (hit.type === 'room') {
-      setSelectedRoom(hit.roomIndex)
-      setSidebarOpen(true)
-    } else if (hit.type === 'placer') {
-      if (rooms.length >= MAX_ROOMS) return
-      const nextBotIndex = Math.min(rooms.length, bots.length - 1)
-      const bot = bots[nextBotIndex]
-      const newRoom: Room = {
-        q: hit.q, r: hit.r,
-        title: `${bot.name}'s Annex`,
-        botIndex: nextBotIndex,
-        topic: EXPERTISE_TOPICS[bot.expertise] ?? bot.expertise,
-        chatHistory: [],
-      }
-      setRooms(prev => [...prev, newRoom])
     }
   }
 
@@ -649,9 +798,11 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
         <canvas
           ref={canvasRef}
           style={{ width: '100%', height: '100%' }}
+          onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
+          onMouseUp={handleMouseUp}
           onMouseLeave={handleMouseLeave}
-          onClick={handleClick}
+          onClick={handleCanvasClick}
         />
       </div>
 
@@ -668,8 +819,9 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
           ▸ Built Rooms: {rooms.length} / {MAX_ROOMS} (Basic Pack)
         </div>
         <div className="hud-hint">
-          Click a built room tile to open its chat loop.<br />
-          Click green <span style={{ color: 'var(--accent-green)' }}>+</span> nodes to expand your hive.
+          Click a room to open its chat loop.<br />
+          Drag rooms to rearrange the hive.<br />
+          Click green <span style={{ color: 'var(--accent-green)' }}>+</span> nodes to expand.
         </div>
       </div>
 
