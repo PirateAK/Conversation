@@ -1,1 +1,10 @@
-{}
+{
+  "description": "Automatically identify and resolve code warnings to improve software quality and streamline development for programmers and teams.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
