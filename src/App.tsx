@@ -1,3 +1,772 @@
+import { useState, useRef, useEffect, useCallback } from 'react'
+
+// ─── Types ──────────────────────────────────────────────────────────────────
+
+interface Player {
+  name: string
+  gender: string
+  age: string
+  build: string
+  hairColor: string
+  apparel: string
+}
+
+interface Bot {
+  name: string
+  expertise: string
+  personality: string
+}
+
+interface Message {
+  sender: 'user' | 'bot'
+  text: string
+}
+
+interface Room {
+  q: number
+  r: number
+  title: string
+  botIndex: number
+  topic: string
+  chatHistory: Message[]
+}
+
+// ─── Hex Math ────────────────────────────────────────────────────────────────
+
+const HEX_R = 60
+const DIRECTIONS: [number, number][] = [
+  [1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1],
+]
+
+function hexToPixel(q: number, r: number, cx: number, cy: number) {
+  return {
+    x: cx + HEX_R * (1.5 * q),
+    y: cy + HEX_R * (Math.sqrt(3) / 2 * q + Math.sqrt(3) * r),
+  }
+}
+
+function pixelToHex(px: number, py: number, cx: number, cy: number) {
+  const x = (px - cx) / HEX_R
+  const y = (py - cy) / HEX_R
+  const q = 2 / 3 * x
+  const r = -1 / 3 * x + Math.sqrt(3) / 3 * y
+  return cubeRound(q, r)
+}
+
+function cubeRound(q: number, r: number) {
+  const s = -q - r
+  let rq = Math.round(q), rr = Math.round(r), rs = Math.round(s)
+  const dq = Math.abs(rq - q), dr = Math.abs(rr - r), ds = Math.abs(rs - s)
+  if (dq > dr && dq > ds) rq = -rr - rs
+  else if (dr > ds) rr = -rq - rs
+  return { q: rq, r: rr }
+}
+
+function hexKey(q: number, r: number) { return `${q},${r}` }
+
+function drawHex(
+  ctx: CanvasRenderingContext2D,
+  cx: number, cy: number, radius: number
+) {
+  ctx.beginPath()
+  for (let i = 0; i < 6; i++) {
+    const a = (Math.PI / 180) * (60 * i)
+    const x = cx + radius * Math.cos(a)
+    const y = cy + radius * Math.sin(a)
+    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)
+  }
+  ctx.closePath()
+}
+
+// ─── Constants ───────────────────────────────────────────────────────────────
+
+const EXPERTISE_TOPICS: Record<string, string> = {
+  'Science & Geology': 'Geological Formations & Plate Tectonics',
+  'Advanced Mathematics': 'Number Theory & Abstract Algebra',
+  'Global History': 'Ancient Civilizations & Cultural Exchange',
+  'Astronomy': 'Stellar Evolution & Cosmology',
+  'Art Philosophy': 'Aesthetics & Conceptual Art Theory',
+}
+
+const BOT_LINES: Record<string, string[]> = {
+  Analytical: [
+    'Let me break this down systematically. The data reveals a clear underlying pattern.',
+    'From a logical standpoint, three distinct variables must be considered first.',
+    'The empirical evidence strongly supports this hypothesis. Let me elaborate.',
+    'Applying deductive reasoning, the most parsimonious explanation is clear.',
+  ],
+  Idealistic: [
+    'What a profound question! This connects to our deepest aspirations as a civilization.',
+    'Imagine a world where this was universally understood — the transformation would be extraordinary.',
+    'The potential here is limitless. We are on the threshold of something truly significant.',
+    'I believe this opens a doorway to fundamental truths about the human condition.',
+  ],
+  Skeptical: [
+    "I'd challenge that assumption. Have we rigorously examined the counterevidence?",
+    "That's a bold claim. What is the actual burden of proof being applied here?",
+    "I'm not fully convinced yet. Let's interrogate the underlying premises more carefully.",
+    'Correlation does not imply causation. We must be far more rigorous in our reasoning.',
+  ],
+}
+
+function getBotResponse(bot: Bot, topic: string): string {
+  const lines = BOT_LINES[bot.personality] ?? BOT_LINES['Analytical']
+  const line = lines[Math.floor(Math.random() * lines.length)]
+  return `${line} In the domain of ${topic.toLowerCase()}, this nuance is particularly instructive for our discussion.`
+}
+
+const MAX_ROOMS = 4
+
+// ─── Setup Overlay ───────────────────────────────────────────────────────────
+
+function SetupOverlay({ onEnter }: { onEnter: (p: Player, bots: Bot[]) => void }) {
+  const [exiting, setExiting] = useState(false)
+
+  const [player, setPlayer] = useState<Player>({
+    name: '', gender: 'Male', age: '', build: 'Average',
+    hairColor: 'Brown', apparel: 'Casual Hoodie',
+  })
+
+  const [bots, setBots] = useState<Bot[]>([
+    { name: '', expertise: 'Science & Geology', personality: 'Analytical' },
+    { name: '', expertise: 'Advanced Mathematics', personality: 'Idealistic' },
+    { name: '', expertise: 'Astronomy', personality: 'Skeptical' },
+  ])
+
+  const [errors, setErrors] = useState<string[]>([])
+
+  function updatePlayer(field: keyof Player, val: string) {
+    setPlayer(prev => ({ ...prev, [field]: val }))
+  }
+
+  function updateBot(i: number, field: keyof Bot, val: string) {
+    setBots(prev => prev.map((b, idx) => idx === i ? { ...b, [field]: val } : b))
+  }
+
+  function validate(): boolean {
+    const errs: string[] = []
+    if (!player.name.trim()) errs.push('Avatar name is required.')
+    if (!player.age.trim() || isNaN(Number(player.age))) errs.push('Valid age is required.')
+    bots.forEach((b, i) => {
+      if (!b.name.trim()) errs.push(`Bot ${i + 1} name is required.`)
+    })
+    setErrors(errs)
+    return errs.length === 0
+  }
+
+  function handleEnter() {
+    if (!validate()) return
+    setExiting(true)
+    setTimeout(() => onEnter(player, bots), 550)
+  }
+
+  return (
+    <div className={`setup-overlay${exiting ? ' exiting' : ''}`}>
+      <div className="setup-card">
+        {/* Header */}
+        <div style={{ marginBottom: '2rem', textAlign: 'center' }}>
+          <div style={{
+            fontFamily: 'JetBrains Mono, monospace',
+            fontSize: '0.6rem',
+            letterSpacing: '0.25em',
+            color: 'var(--accent-cyan)',
+            textTransform: 'uppercase',
+            marginBottom: '0.6rem',
+          }}>
+            ◈ Conversation Protocol v1.0 ◈
+          </div>
+          <h1 style={{
+            fontFamily: 'Orbitron, sans-serif',
+            fontSize: 'clamp(1.2rem, 3vw, 1.8rem)',
+            fontWeight: 900,
+            color: 'var(--text-primary)',
+            letterSpacing: '0.05em',
+          }}>
+            Identity &amp; Think-Tank Setup
+          </h1>
+          <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '0.4rem' }}>
+            Configure your avatar and AI council before entering the hive.
+          </p>
+        </div>
+
+        {/* Player Section */}
+        <SectionLabel label="01 — Player Avatar" />
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginTop: '1rem' }}>
+          <div style={{ gridColumn: '1 / -1' }}>
+            <label className="form-label">Avatar Name</label>
+            <input
+              className="form-input"
+              placeholder="Enter designation..."
+              value={player.name}
+              onChange={e => updatePlayer('name', e.target.value)}
+            />
+          </div>
+          <Field label="Gender">
+            <select className="form-input" value={player.gender} onChange={e => updatePlayer('gender', e.target.value)}>
+              <option>Male</option><option>Female</option>
+            </select>
+          </Field>
+          <Field label="Age">
+            <input className="form-input" type="number" min={1} max={120} placeholder="e.g. 28"
+              value={player.age} onChange={e => updatePlayer('age', e.target.value)} />
+          </Field>
+          <Field label="Body Build">
+            <select className="form-input" value={player.build} onChange={e => updatePlayer('build', e.target.value)}>
+              <option>Slim</option><option>Average</option><option>Athletic</option>
+            </select>
+          </Field>
+          <Field label="Hair Color">
+            <select className="form-input" value={player.hairColor} onChange={e => updatePlayer('hairColor', e.target.value)}>
+              <option>Brown</option><option>Black</option><option>Blonde</option><option>Red</option>
+            </select>
+          </Field>
+          <div style={{ gridColumn: '1 / -1' }}>
+            <Field label="Apparel Style">
+              <select className="form-input" value={player.apparel} onChange={e => updatePlayer('apparel', e.target.value)}>
+                <option>Casual Hoodie</option>
+                <option>Lab Coat</option>
+                <option>Futuristic Flightsuit</option>
+                <option>Business Casual</option>
+              </select>
+            </Field>
+          </div>
+        </div>
+
+        <hr className="section-divider" />
+
+        {/* Bot Section */}
+        <SectionLabel label="02 — AI Bot Council (3 Required)" />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginTop: '1rem' }}>
+          {bots.map((bot, i) => (
+            <div key={i} className="bot-card">
+              <div className="bot-index-badge">BOT-0{i + 1}</div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem' }}>
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <label className="form-label">Bot Name</label>
+                  <input className="form-input" placeholder={`Designation ${i + 1}...`}
+                    value={bot.name} onChange={e => updateBot(i, 'name', e.target.value)} />
+                </div>
+                <Field label="Core Expertise">
+                  <select className="form-input" value={bot.expertise}
+                    onChange={e => updateBot(i, 'expertise', e.target.value)}>
+                    <option>Science & Geology</option>
+                    <option>Advanced Mathematics</option>
+                    <option>Global History</option>
+                    <option>Astronomy</option>
+                    <option>Art Philosophy</option>
+                  </select>
+                </Field>
+                <Field label="Personality Matrix">
+                  <select className="form-input" value={bot.personality}
+                    onChange={e => updateBot(i, 'personality', e.target.value)}>
+                    <option>Analytical</option>
+                    <option>Idealistic</option>
+                    <option>Skeptical</option>
+                  </select>
+                </Field>
+                <Field label="Assigned Topic">
+                  <div className="form-input" style={{
+                    color: 'var(--accent-amber)',
+                    fontFamily: 'JetBrains Mono, monospace',
+                    fontSize: '0.7rem',
+                    cursor: 'default',
+                  }}>
+                    {EXPERTISE_TOPICS[bot.expertise] ?? '—'}
+                  </div>
+                </Field>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Errors */}
+        {errors.length > 0 && (
+          <div style={{
+            marginTop: '1.5rem',
+            padding: '0.8rem 1rem',
+            background: 'rgba(239,68,68,0.08)',
+            border: '1px solid rgba(239,68,68,0.3)',
+            borderRadius: '2px',
+          }}>
+            {errors.map((e, i) => (
+              <div key={i} style={{ fontSize: '0.75rem', color: '#f87171', marginBottom: i < errors.length - 1 ? '0.3rem' : 0 }}>
+                ✕ {e}
+              </div>
+            ))}
+          </div>
+        )}
+
+        <button className="btn-enter" onClick={handleEnter}>
+          ◈ Enter Conversation World ◈
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function SectionLabel({ label }: { label: string }) {
+  return (
+    <div style={{
+      fontFamily: 'JetBrains Mono, monospace',
+      fontSize: '0.6rem',
+      letterSpacing: '0.18em',
+      color: 'var(--accent-cyan)',
+      textTransform: 'uppercase',
+      display: 'flex',
+      alignItems: 'center',
+      gap: '0.75rem',
+    }}>
+      {label}
+      <div style={{ flex: 1, height: '1px', background: 'var(--border-subtle)' }} />
+    </div>
+  )
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <label className="form-label">{label}</label>
+      {children}
+    </div>
+  )
+}
+
+// ─── Main Canvas World ────────────────────────────────────────────────────────
+
+function World({ player, bots }: { player: Player; bots: Bot[] }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const animRef = useRef<number>(0)
+  const centerRef = useRef({ x: 0, y: 0 })
+  const hoveredRef = useRef<{ q: number; r: number; type: 'room' | 'placer' } | null>(null)
+
+  const [rooms, setRooms] = useState<Room[]>([
+    {
+      q: 0, r: 0,
+      title: 'Central Nexus',
+      botIndex: 0,
+      topic: EXPERTISE_TOPICS[bots[0].expertise] ?? bots[0].expertise,
+      chatHistory: [],
+    },
+  ])
+
+  const [selectedRoom, setSelectedRoom] = useState<number | null>(null)
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [chatInput, setChatInput] = useState('')
+  const [typing, setTyping] = useState(false)
+  const chatLogRef = useRef<HTMLDivElement>(null)
+  const [, forceRender] = useState(0)
+
+  // Compute placer nodes
+  function getPlacers(currentRooms: Room[]): { q: number; r: number }[] {
+    if (currentRooms.length >= MAX_ROOMS) return []
+    const occupied = new Set(currentRooms.map(r => hexKey(r.q, r.r)))
+    const candidates = new Set<string>()
+    currentRooms.forEach(room => {
+      DIRECTIONS.forEach(([dq, dr]) => {
+        const nk = hexKey(room.q + dq, room.r + dr)
+        if (!occupied.has(nk)) candidates.add(nk)
+      })
+    })
+    return Array.from(candidates).map(k => {
+      const [q, r] = k.split(',').map(Number)
+      return { q, r }
+    })
+  }
+
+  // ─── Draw ────────────────────────────────────────────────────────────────
+
+  const draw = useCallback(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const ctx = canvas.getContext('2d')!
+    const W = canvas.width, H = canvas.height
+    const cx = W / 2, cy = H / 2
+    centerRef.current = { cx, cy } as never
+
+    ctx.clearRect(0, 0, W, H)
+
+    // Background
+    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(W, H) * 0.6)
+    grad.addColorStop(0, '#0f172a')
+    grad.addColorStop(1, '#0b0f19')
+    ctx.fillStyle = grad
+    ctx.fillRect(0, 0, W, H)
+
+    // Subtle grid dots
+    ctx.fillStyle = 'rgba(56,189,248,0.04)'
+    for (let x = 0; x < W; x += 40) {
+      for (let y = 0; y < H; y += 40) {
+        ctx.beginPath()
+        ctx.arc(x, y, 1, 0, Math.PI * 2)
+        ctx.fill()
+      }
+    }
+
+    const currentRooms = rooms
+    const placers = getPlacers(currentRooms)
+    const hov = hoveredRef.current
+
+    // Draw placer nodes
+    placers.forEach(({ q, r }) => {
+      const { x, y } = hexToPixel(q, r, cx, cy)
+      const isHov = hov?.type === 'placer' && hov.q === q && hov.r === r
+      const pr = HEX_R * 0.55
+
+      drawHex(ctx, x, y, pr)
+      ctx.fillStyle = isHov ? 'rgba(34,197,94,0.18)' : 'rgba(34,197,94,0.07)'
+      ctx.fill()
+      ctx.strokeStyle = isHov ? 'rgba(34,197,94,0.9)' : 'rgba(34,197,94,0.35)'
+      ctx.lineWidth = 1
+      ctx.stroke()
+
+      // "+" symbol
+      ctx.fillStyle = isHov ? '#4ade80' : 'rgba(34,197,94,0.6)'
+      ctx.font = `${isHov ? 'bold ' : ''}18px "Inter", sans-serif`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText('+', x, y)
+    })
+
+    // Draw rooms
+    currentRooms.forEach((room, idx) => {
+      const { x, y } = hexToPixel(room.q, room.r, cx, cy)
+      const isSelected = selectedRoom === idx
+      const isHov = hov?.type === 'room' && hov.q === room.q && hov.r === room.r
+
+      // Outer glow
+      if (isSelected || isHov) {
+        drawHex(ctx, x, y, HEX_R + 6)
+        ctx.fillStyle = isSelected ? 'rgba(56,189,248,0.12)' : 'rgba(56,189,248,0.06)'
+        ctx.fill()
+      }
+
+      // Hex fill
+      drawHex(ctx, x, y, HEX_R - 2)
+      const hexGrad = ctx.createRadialGradient(x, y - 10, 0, x, y, HEX_R)
+      hexGrad.addColorStop(0, isSelected ? '#1d3a52' : '#1a2840')
+      hexGrad.addColorStop(1, isSelected ? '#0f2235' : '#0d1b2e')
+      ctx.fillStyle = hexGrad
+      ctx.fill()
+
+      // Hex border
+      ctx.strokeStyle = isSelected
+        ? 'rgba(56,189,248,0.9)'
+        : isHov ? 'rgba(56,189,248,0.6)' : 'rgba(56,189,248,0.25)'
+      ctx.lineWidth = isSelected ? 2 : 1
+      ctx.stroke()
+
+      // Inner hex accent
+      drawHex(ctx, x, y, HEX_R * 0.7)
+      ctx.strokeStyle = isSelected ? 'rgba(56,189,248,0.2)' : 'rgba(56,189,248,0.08)'
+      ctx.lineWidth = 1
+      ctx.stroke()
+
+      // Bot index indicator
+      const bot = bots[room.botIndex]
+      const indicatorColors: Record<string, string> = {
+        Analytical: '#38bdf8', Idealistic: '#a78bfa', Skeptical: '#f59e0b'
+      }
+      const dotColor = indicatorColors[bot?.personality ?? 'Analytical'] ?? '#38bdf8'
+      ctx.beginPath()
+      ctx.arc(x, y - HEX_R * 0.52, 4, 0, Math.PI * 2)
+      ctx.fillStyle = dotColor
+      ctx.fill()
+
+      // Room title
+      ctx.fillStyle = isSelected ? '#e2e8f0' : '#94a3b8'
+      ctx.font = `600 11px "Orbitron", sans-serif`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      // Word wrap title
+      const words = room.title.split(' ')
+      const lines: string[] = []
+      let current = ''
+      words.forEach(w => {
+        const test = current ? `${current} ${w}` : w
+        if (ctx.measureText(test).width > HEX_R * 1.4) {
+          if (current) lines.push(current)
+          current = w
+        } else { current = test }
+      })
+      if (current) lines.push(current)
+      const lineH = 14
+      const totalH = lines.length * lineH
+      lines.forEach((line, li) => {
+        ctx.fillText(line, x, y - totalH / 2 + li * lineH + lineH / 2)
+      })
+
+      // Bot name below
+      if (bot) {
+        ctx.fillStyle = dotColor
+        ctx.font = `500 9px "JetBrains Mono", monospace`
+        ctx.fillText(bot.name.toUpperCase(), x, y + HEX_R * 0.48)
+      }
+    })
+
+    // Store center for hit testing
+    ;(centerRef as React.MutableRefObject<{ x: number; y: number }>).current = { x: cx, y: cy }
+  }, [rooms, selectedRoom, bots])
+
+  // Resize handler
+  const resize = useCallback(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const dpr = window.devicePixelRatio || 1
+    canvas.width = window.innerWidth * dpr
+    canvas.height = window.innerHeight * dpr
+    const ctx = canvas.getContext('2d')!
+    ctx.scale(dpr, dpr)
+    draw()
+  }, [draw])
+
+  useEffect(() => {
+    resize()
+    window.addEventListener('resize', resize)
+    return () => window.removeEventListener('resize', resize)
+  }, [resize])
+
+  useEffect(() => { draw() }, [draw])
+
+  // Mouse interaction
+  function getHitTarget(e: React.MouseEvent<HTMLCanvasElement>) {
+    const rect = canvasRef.current!.getBoundingClientRect()
+    const mx = e.clientX - rect.left
+    const my = e.clientY - rect.top
+    const cx = rect.width / 2
+    const cy = rect.height / 2
+    const { q, r } = pixelToHex(mx, my, cx, cy)
+
+    const room = rooms.findIndex(rm => rm.q === q && rm.r === r)
+    if (room !== -1) return { type: 'room' as const, q, r, roomIndex: room }
+
+    const placers = getPlacers(rooms)
+    const placer = placers.find(p => p.q === q && p.r === r)
+    if (placer) return { type: 'placer' as const, q, r }
+
+    return null
+  }
+
+  function handleMouseMove(e: React.MouseEvent<HTMLCanvasElement>) {
+    const hit = getHitTarget(e)
+    const canvas = canvasRef.current!
+    if (hit) {
+      canvas.style.cursor = 'pointer'
+      hoveredRef.current = hit ? { q: hit.q, r: hit.r, type: hit.type } : null
+    } else {
+      canvas.style.cursor = 'default'
+      hoveredRef.current = null
+    }
+    cancelAnimationFrame(animRef.current)
+    animRef.current = requestAnimationFrame(draw)
+  }
+
+  function handleMouseLeave() {
+    hoveredRef.current = null
+    canvasRef.current!.style.cursor = 'default'
+    cancelAnimationFrame(animRef.current)
+    animRef.current = requestAnimationFrame(draw)
+  }
+
+  function handleClick(e: React.MouseEvent<HTMLCanvasElement>) {
+    const hit = getHitTarget(e)
+    if (!hit) {
+      setSidebarOpen(false)
+      setSelectedRoom(null)
+      return
+    }
+
+    if (hit.type === 'room') {
+      setSelectedRoom(hit.roomIndex)
+      setSidebarOpen(true)
+    } else if (hit.type === 'placer') {
+      if (rooms.length >= MAX_ROOMS) return
+      const nextBotIndex = Math.min(rooms.length, bots.length - 1)
+      const bot = bots[nextBotIndex]
+      const newRoom: Room = {
+        q: hit.q, r: hit.r,
+        title: `${bot.name}'s Annex`,
+        botIndex: nextBotIndex,
+        topic: EXPERTISE_TOPICS[bot.expertise] ?? bot.expertise,
+        chatHistory: [],
+      }
+      setRooms(prev => [...prev, newRoom])
+    }
+  }
+
+  // Chat
+  function scrollToBottom() {
+    requestAnimationFrame(() => {
+      if (chatLogRef.current) {
+        chatLogRef.current.scrollTop = chatLogRef.current.scrollHeight
+      }
+    })
+  }
+
+  function sendMessage() {
+    if (!chatInput.trim() || selectedRoom === null || typing) return
+    const text = chatInput.trim()
+    setChatInput('')
+
+    setRooms(prev => prev.map((rm, i) =>
+      i === selectedRoom
+        ? { ...rm, chatHistory: [...rm.chatHistory, { sender: 'user', text }] }
+        : rm
+    ))
+    scrollToBottom()
+    setTyping(true)
+
+    setTimeout(() => {
+      setRooms(prev => {
+        const room = prev[selectedRoom]
+        if (!room) return prev
+        const bot = bots[room.botIndex]
+        const reply = getBotResponse(bot, room.topic)
+        return prev.map((rm, i) =>
+          i === selectedRoom
+            ? { ...rm, chatHistory: [...rm.chatHistory, { sender: 'bot', text: reply }] }
+            : rm
+        )
+      })
+      setTyping(false)
+      scrollToBottom()
+    }, 800 + Math.random() * 400)
+  }
+
+  function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage() }
+  }
+
+  const currentRoom = selectedRoom !== null ? rooms[selectedRoom] : null
+  const currentBot = currentRoom ? bots[currentRoom.botIndex] : null
+
+  useEffect(() => { scrollToBottom() }, [currentRoom?.chatHistory.length])
+  useEffect(() => { draw() }, [rooms, selectedRoom, draw])
+
+  return (
+    <>
+      {/* Canvas */}
+      <div className="canvas-wrap">
+        <canvas
+          ref={canvasRef}
+          style={{ width: '100%', height: '100%' }}
+          onMouseMove={handleMouseMove}
+          onMouseLeave={handleMouseLeave}
+          onClick={handleClick}
+        />
+      </div>
+
+      {/* Aesthetic overlays */}
+      <div className="scanlines" />
+      <div className="corner-tl" />
+      <div className="corner-br" />
+
+      {/* HUD */}
+      <div className="hud">
+        <div className="hud-title">{player.name}'s Hive Cluster</div>
+        <div className="hud-subtitle">{player.apparel} Frame Active</div>
+        <div className="hud-stat">
+          ▸ Built Rooms: {rooms.length} / {MAX_ROOMS} (Basic Pack)
+        </div>
+        <div className="hud-hint">
+          Click a built room tile to open its chat loop.<br />
+          Click green <span style={{ color: 'var(--accent-green)' }}>+</span> nodes to expand your hive.
+        </div>
+      </div>
+
+      {/* Sidebar */}
+      <div className={`sidebar${sidebarOpen ? ' open' : ''}`}>
+        <div className="sidebar-header">
+          <div className="sidebar-room-title">
+            {currentRoom?.title ?? '—'}
+          </div>
+          <div className="sidebar-topic">
+            ◈ {currentRoom?.topic ?? '—'}
+          </div>
+          {currentBot && (
+            <div style={{
+              marginTop: '0.5rem',
+              fontFamily: 'JetBrains Mono, monospace',
+              fontSize: '0.58rem',
+              color: 'var(--text-muted)',
+              letterSpacing: '0.08em',
+            }}>
+              Resident: <span style={{ color: 'var(--text-secondary)' }}>{currentBot.name}</span>
+              {' · '}
+              <span style={{ color: 'var(--text-muted)' }}>{currentBot.personality}</span>
+            </div>
+          )}
+          <button className="sidebar-close" onClick={() => { setSidebarOpen(false); setSelectedRoom(null) }}>
+            ✕
+          </button>
+        </div>
+
+        <div className="chat-log" ref={chatLogRef}>
+          {currentRoom?.chatHistory.length === 0 && (
+            <div style={{
+              textAlign: 'center',
+              color: 'var(--text-muted)',
+              fontSize: '0.75rem',
+              fontFamily: 'JetBrains Mono, monospace',
+              padding: '2rem 1rem',
+              letterSpacing: '0.05em',
+            }}>
+              ◈ Channel open. Begin transmission. ◈
+            </div>
+          )}
+          {currentRoom?.chatHistory.map((msg, i) => (
+            <div key={i} className={`chat-bubble ${msg.sender}`}>
+              {msg.sender === 'bot' && (
+                <span className="bot-name-tag">{currentBot?.name ?? 'Bot'}</span>
+              )}
+              {msg.text}
+            </div>
+          ))}
+          {typing && (
+            <div className="typing-indicator">
+              <span className="typing-dot" />
+              <span className="typing-dot" />
+              <span className="typing-dot" />
+            </div>
+          )}
+        </div>
+
+        <div className="chat-input-area">
+          <input
+            className="chat-input"
+            placeholder="Transmit a message..."
+            value={chatInput}
+            onChange={e => setChatInput(e.target.value)}
+            onKeyDown={handleKeyDown}
+            disabled={typing}
+          />
+          <button className="chat-send" onClick={sendMessage} disabled={typing}>
+            SEND
+          </button>
+        </div>
+      </div>
+    </>
+  )
+}
+
+// ─── Root ─────────────────────────────────────────────────────────────────────
+
 export default function App() {
-  return <div className="min-h-screen flex items-center justify-center"></div>
+  const [phase, setPhase] = useState<'setup' | 'world'>('setup')
+  const [player, setPlayer] = useState<Player | null>(null)
+  const [bots, setBots] = useState<Bot[]>([])
+
+  function handleEnter(p: Player, b: Bot[]) {
+    setPlayer(p)
+    setBots(b)
+    setPhase('world')
+  }
+
+  return (
+    <div style={{ width: '100%', height: '100%', position: 'relative', overflow: 'hidden' }}>
+      {phase === 'setup' && <SetupOverlay onEnter={handleEnter} />}
+      {phase === 'world' && player && bots.length > 0 && (
+        <World player={player} bots={bots} />
+      )}
+    </div>
+  )
 }
