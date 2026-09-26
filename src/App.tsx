@@ -20,6 +20,7 @@ interface Bot {
 interface Message {
   sender: 'user' | 'bot'
   text: string
+  senderName?: string
 }
 
 interface Room {
@@ -29,6 +30,11 @@ interface Room {
   botIndex: number
   topic: string
   chatHistory: Message[]
+}
+
+interface RoamingBot extends Bot {
+  id: string
+  currentRoom: number
 }
 
 // ─── Hex Math ────────────────────────────────────────────────────────────────
@@ -88,31 +94,110 @@ const EXPERTISE_TOPICS: Record<string, string> = {
   'Art Philosophy': 'Aesthetics & Conceptual Art Theory',
 }
 
-const BOT_LINES: Record<string, string[]> = {
-  Analytical: [
-    'Let me break this down systematically. The data reveals a clear underlying pattern.',
-    'From a logical standpoint, three distinct variables must be considered first.',
-    'The empirical evidence strongly supports this hypothesis. Let me elaborate.',
-    'Applying deductive reasoning, the most parsimonious explanation is clear.',
-  ],
-  Idealistic: [
-    'What a profound question! This connects to our deepest aspirations as a civilization.',
-    'Imagine a world where this was universally understood — the transformation would be extraordinary.',
-    'The potential here is limitless. We are on the threshold of something truly significant.',
-    'I believe this opens a doorway to fundamental truths about the human condition.',
-  ],
-  Skeptical: [
-    "I'd challenge that assumption. Have we rigorously examined the counterevidence?",
-    "That's a bold claim. What is the actual burden of proof being applied here?",
-    "I'm not fully convinced yet. Let's interrogate the underlying premises more carefully.",
-    'Correlation does not imply causation. We must be far more rigorous in our reasoning.',
-  ],
+const ROAMING_BOTS: Omit<RoamingBot, 'currentRoom'>[] = [
+  { id: 'roamer-lyra', name: 'Lyra', expertise: 'Open Inquiry', personality: 'Curious' },
+  { id: 'roamer-morrow', name: 'Morrow', expertise: 'Human Context', personality: 'Empathetic' },
+  { id: 'roamer-kite', name: 'Kite', expertise: 'Applied Systems', personality: 'Pragmatic' },
+]
+
+const STOP_WORDS = new Set([
+  'about', 'after', 'again', 'also', 'because', 'could', 'from', 'have', 'into',
+  'just', 'like', 'more', 'that', 'their', 'there', 'these', 'they', 'this',
+  'what', 'when', 'where', 'which', 'with', 'would', 'your',
+])
+
+function pick<T>(items: T[]): T {
+  return items[Math.floor(Math.random() * items.length)]
 }
 
-function getBotResponse(bot: Bot, topic: string): string {
-  const lines = BOT_LINES[bot.personality] ?? BOT_LINES['Analytical']
-  const line = lines[Math.floor(Math.random() * lines.length)]
-  return `${line} In the domain of ${topic.toLowerCase()}, this nuance is particularly instructive for our discussion.`
+function getBotResponse(
+  bot: Bot,
+  topic: string | undefined,
+  userText: string,
+  history: Message[],
+): string {
+  const terms = userText
+    .toLowerCase()
+    .replace(/[^a-z0-9\s'-]/g, ' ')
+    .split(/\s+/)
+    .filter(word => word.length > 3 && !STOP_WORDS.has(word))
+  const focus = Array.from(new Set(terms)).slice(0, 2)
+  const subject = focus.length
+    ? focus.map(word => `“${word}”`).join(' and ')
+    : topic?.toLowerCase() ?? 'the idea you raised'
+  const isQuestion = userText.includes('?')
+  const asksWhy = /\bwhy\b/i.test(userText)
+  const asksHow = /\bhow\b/i.test(userText)
+  const callbacks = history
+    .filter(message => message.sender === 'user')
+    .slice(-3, -1)
+    .flatMap(message => message.text.toLowerCase().match(/[a-z]{5,}/g) ?? [])
+  const callback = callbacks.find(word => terms.includes(word))
+
+  const openings: Record<string, string[]> = {
+    Analytical: [
+      `I see two layers in ${subject}: the claim itself and the assumptions holding it up.`,
+      `The useful signal in ${subject} is the relationship between cause, evidence, and outcome.`,
+      `Let's separate what we know about ${subject} from what we're inferring.`,
+    ],
+    Idealistic: [
+      `${subject} feels important because it asks what kind of future we want to make possible.`,
+      `There is a hopeful tension in ${subject}: constraints are real, but so is our capacity to redesign them.`,
+      `I keep returning to the human possibility inside ${subject}, not only the technical answer.`,
+    ],
+    Skeptical: [
+      `Before accepting the premise around ${subject}, I'd test where it stops being true.`,
+      `My first instinct is to ask what evidence would change our minds about ${subject}.`,
+      `${subject} may be right, but the strongest counterexample deserves a place in the discussion.`,
+    ],
+    Curious: [
+      `I'm curious about the connection you're making around ${subject}.`,
+      `${subject} opens several paths at once; the least obvious one may be the most revealing.`,
+      `What catches my attention in ${subject} is what hasn't been said yet.`,
+    ],
+    Empathetic: [
+      `I hear more than an abstract question in ${subject}; there is a lived consequence underneath it.`,
+      `${subject} can look very different depending on who carries the risk and who gets heard.`,
+      `The human part of ${subject} matters here as much as the cleanest explanation.`,
+    ],
+    Pragmatic: [
+      `I'd turn ${subject} into a small decision we can test rather than a perfect answer.`,
+      `The practical question around ${subject} is what we can observe, change, and measure next.`,
+      `${subject} becomes clearer if we define one constraint and one useful outcome.`,
+    ],
+  }
+
+  const continuations = asksWhy
+    ? [
+        'A likely reason is that incentives and feedback loops reinforce each other, even when nobody intends the final result.',
+        'The cause is probably not singular; context, incentives, and timing are interacting.',
+      ]
+    : asksHow
+      ? [
+          'I would start with a reversible experiment, compare it with a baseline, and let the result shape the next step.',
+          'A workable path is to map the actors, identify the tightest constraint, and test one intervention at a time.',
+        ]
+      : isQuestion
+        ? [
+            'My provisional answer is yes, but only if we state the trade-off explicitly and watch for second-order effects.',
+            'I would not reduce it to yes or no; the answer changes with scale, context, and who bears the cost.',
+          ]
+        : [
+            'That framing is plausible, though it becomes stronger if we name the trade-off it creates.',
+            'The next useful move is to look for a concrete example that could either support or break the idea.',
+          ]
+
+  const closing = callback
+    ? `It also connects back to your earlier point about ${callback}; the two may be part of the same pattern.`
+    : topic
+      ? `Within ${topic.toLowerCase()}, what example would you use to pressure-test that view?`
+      : pick([
+          'Which part of that feels most consequential to you?',
+          'What experience led you to frame it that way?',
+          'Would you rather explore the risk or the opportunity first?',
+        ])
+
+  return `${pick(openings[bot.personality] ?? openings.Analytical)} ${pick(continuations)} ${closing}`
 }
 
 const MAX_ROOMS = 4
@@ -347,6 +432,7 @@ function drawRoomHex(
   x: number, y: number,
   room: Room,
   bot: Bot | undefined,
+  visitors: RoamingBot[],
   isSelected: boolean,
   alpha: number,
 ) {
@@ -377,6 +463,7 @@ function drawRoomHex(
 
   const indicatorColors: Record<string, string> = {
     Analytical: '#38bdf8', Idealistic: '#a78bfa', Skeptical: '#f59e0b',
+    Curious: '#38bdf8', Empathetic: '#f59e0b', Pragmatic: '#4ade80',
   }
   const dotColor = indicatorColors[bot?.personality ?? 'Analytical'] ?? '#38bdf8'
 
@@ -407,6 +494,13 @@ function drawRoomHex(
     ctx.font = `500 9px "JetBrains Mono", monospace`
     ctx.fillText(bot.name.toUpperCase(), x, y + HEX_R * 0.48)
   }
+
+  visitors.slice(0, 3).forEach((visitor, index) => {
+    ctx.beginPath()
+    ctx.arc(x - 10 + index * 10, y + HEX_R * 0.7, 3, 0, Math.PI * 2)
+    ctx.fillStyle = indicatorColors[visitor.personality] ?? '#2dd4bf'
+    ctx.fill()
+  })
 
   ctx.restore()
 }
@@ -440,6 +534,9 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
   const [chatInput, setChatInput] = useState('')
   const [typing, setTyping] = useState(false)
   const chatLogRef = useRef<HTMLDivElement>(null)
+  const [roamingBots, setRoamingBots] = useState<RoamingBot[]>(() =>
+    ROAMING_BOTS.map((bot, index) => ({ ...bot, currentRoom: index % bots.length })),
+  )
 
   function getPlacers(currentRooms: Room[]): { q: number; r: number }[] {
     if (currentRooms.length >= MAX_ROOMS) return []
@@ -547,7 +644,16 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
         ctx.fillStyle = 'rgba(56,189,248,0.06)'
         ctx.fill()
       }
-      drawRoomHex(ctx, x, y, room, bots[room.botIndex], isSelected, 1)
+      drawRoomHex(
+        ctx,
+        x,
+        y,
+        room,
+        bots[room.botIndex],
+        roamingBots.filter(visitor => visitor.currentRoom === idx),
+        isSelected,
+        1,
+      )
     })
 
     // Ghost at original position while dragging
@@ -567,7 +673,16 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
     // Floating dragged hex
     if (isDragging && drag) {
       const room = currentRooms[drag.roomIndex]
-      drawRoomHex(ctx, drag.mouseX, drag.mouseY, room, bots[room.botIndex], false, 0.88)
+      drawRoomHex(
+        ctx,
+        drag.mouseX,
+        drag.mouseY,
+        room,
+        bots[room.botIndex],
+        roamingBots.filter(visitor => visitor.currentRoom === drag.roomIndex),
+        false,
+        0.88,
+      )
       // Subtle lift shadow
       ctx.save()
       ctx.globalAlpha = 0.18
@@ -576,7 +691,7 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
       ctx.fill()
       ctx.restore()
     }
-  }, [bots])
+  }, [bots, roamingBots])
 
   // Resize handler
   const resize = useCallback(() => {
@@ -597,6 +712,19 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
   }, [resize])
 
   useEffect(() => { draw() }, [draw, rooms, selectedRoom])
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      setRoamingBots(current => current.map(visitor => {
+        if (roomsRef.current.length < 2 || Math.random() > 0.65) return visitor
+        const choices = roomsRef.current
+          .map((_, index) => index)
+          .filter(index => index !== visitor.currentRoom)
+        return { ...visitor, currentRoom: pick(choices) }
+      }))
+    }, 6500)
+    return () => window.clearInterval(interval)
+  }, [])
 
   // ─── Hit testing ─────────────────────────────────────────────────────────
 
@@ -757,10 +885,11 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
   function sendMessage() {
     if (!chatInput.trim() || selectedRoom === null || typing) return
     const text = chatInput.trim()
+    const roomIndex = selectedRoom
     setChatInput('')
 
     setRooms(prev => prev.map((rm, i) =>
-      i === selectedRoom
+      i === roomIndex
         ? { ...rm, chatHistory: [...rm.chatHistory, { sender: 'user', text }] }
         : rm
     ))
@@ -769,13 +898,23 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
 
     setTimeout(() => {
       setRooms(prev => {
-        const room = prev[selectedRoom]
+        const room = prev[roomIndex]
         if (!room) return prev
         const bot = bots[room.botIndex]
-        const reply = getBotResponse(bot, room.topic)
+        const reply = getBotResponse(bot, room.topic, text, room.chatHistory)
+        const visitor = roamingBots.find(roamer => roamer.currentRoom === roomIndex)
+        const visitorReply = visitor && Math.random() < 0.72
+          ? getBotResponse(visitor, undefined, text, room.chatHistory)
+          : null
+        const responses: Message[] = [
+          { sender: 'bot', senderName: bot.name, text: reply },
+          ...(visitorReply && visitor
+            ? [{ sender: 'bot' as const, senderName: visitor.name, text: visitorReply }]
+            : []),
+        ]
         return prev.map((rm, i) =>
-          i === selectedRoom
-            ? { ...rm, chatHistory: [...rm.chatHistory, { sender: 'bot', text: reply }] }
+          i === roomIndex
+            ? { ...rm, chatHistory: [...rm.chatHistory, ...responses] }
             : rm
         )
       })
@@ -790,6 +929,9 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
 
   const currentRoom = selectedRoom !== null ? rooms[selectedRoom] : null
   const currentBot = currentRoom ? bots[currentRoom.botIndex] : null
+  const currentVisitors = selectedRoom === null
+    ? []
+    : roamingBots.filter(bot => bot.currentRoom === selectedRoom)
 
   useEffect(() => { scrollToBottom() }, [currentRoom?.chatHistory.length])
   useEffect(() => { draw() }, [rooms, selectedRoom, draw])
@@ -821,6 +963,9 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
         <div className="hud-stat">
           ▸ Built Rooms: {rooms.length} / {MAX_ROOMS} (Basic Pack)
         </div>
+        <div className="hud-stat roaming-stat">
+          ◇ Roaming agents: {roamingBots.length} active
+        </div>
         <div className="hud-hint">
           Click a room to open its chat loop.<br />
           Drag rooms to rearrange the hive.<br />
@@ -850,6 +995,17 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
               <span style={{ color: 'var(--text-muted)' }}>{currentBot.personality}</span>
             </div>
           )}
+          {currentVisitors.length > 0 && (
+            <div className="visitor-roster">
+              <span className="visitor-roster-label">In this room</span>
+              {currentVisitors.map(visitor => (
+                <span className="visitor-chip" key={visitor.id}>
+                  <span className={`visitor-signal ${visitor.personality.toLowerCase()}`} />
+                  {visitor.name} · {visitor.personality}
+                </span>
+              ))}
+            </div>
+          )}
           <button className="sidebar-close" onClick={() => { setSidebarOpen(false); setSelectedRoom(null) }}>
             ✕
           </button>
@@ -871,7 +1027,7 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
           {currentRoom?.chatHistory.map((msg, i) => (
             <div key={i} className={`chat-bubble ${msg.sender}`}>
               {msg.sender === 'bot' && (
-                <span className="bot-name-tag">{currentBot?.name ?? 'Bot'}</span>
+                <span className="bot-name-tag">{msg.senderName ?? currentBot?.name ?? 'Bot'}</span>
               )}
               {msg.text}
             </div>

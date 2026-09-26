@@ -222,6 +222,10 @@ html, body, #root {
   margin-bottom: 0.5rem;
 }
 
+.roaming-stat {
+  color: var(--accent-cyan);
+}
+
 .hud-hint {
   font-size: 0.68rem;
   color: var(--text-muted);
@@ -282,6 +286,52 @@ html, body, #root {
   color: var(--accent-amber);
   letter-spacing: 0.1em;
   text-transform: uppercase;
+}
+
+.visitor-roster {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.75rem;
+  padding-right: 2rem;
+}
+
+.visitor-roster-label {
+  width: 100%;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.55rem;
+  color: var(--text-muted);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.visitor-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.45rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 2px;
+  color: var(--text-secondary);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.55rem;
+}
+
+.visitor-signal {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent-cyan);
+  box-shadow: 0 0 7px currentColor;
+}
+
+.visitor-signal.empathetic {
+  background: var(--accent-amber);
+}
+
+.visitor-signal.pragmatic {
+  background: var(--accent-green);
 }
 
 .sidebar-close {
