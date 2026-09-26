@@ -30,6 +30,10 @@ interface Room {
   botIndex: number
   topic: string
   chatHistory: Message[]
+  workStatus?: 'queued' | 'working' | 'solved'
+  workProblem?: string
+  workTurns?: number
+  workTarget?: number
 }
 
 interface RoamingBot extends Bot {
@@ -198,6 +202,43 @@ function getBotResponse(
         ])
 
   return `${pick(openings[bot.personality] ?? openings.Analytical)} ${pick(continuations)} ${closing}`
+}
+
+function getAutonomousUpdate(
+  bot: Bot,
+  room: Room,
+  turn: number,
+  isFinal: boolean,
+): string {
+  const problem = room.workProblem ?? 'the current problem'
+  const terms = problem
+    .toLowerCase()
+    .replace(/[^a-z0-9\s'-]/g, ' ')
+    .split(/\s+/)
+    .filter(word => word.length > 3 && !STOP_WORDS.has(word))
+  const focus = Array.from(new Set(terms)).slice(0, 3).join(', ') || 'the central constraint'
+
+  if (isFinal) {
+    return `SOLUTION FOUND — For “${problem}”, the council proposes a staged approach: first define a measurable outcome around ${focus}; then test the smallest reversible intervention; finally compare the result with the original conditions before scaling. The key safeguard is to document the trade-offs and assign a clear review point.`
+  }
+
+  const phases = [
+    `Background analysis ${turn + 1}: I am defining the problem boundary around ${focus}. The first task is to separate the desired outcome from assumptions that may only look like constraints.`,
+    `Background analysis ${turn + 1}: I tested the leading idea against a failure case. The solution needs a feedback loop, a measurable threshold, and a way to reverse course if the side effects outweigh the benefit.`,
+    `Background analysis ${turn + 1}: I am combining the strongest pieces into a practical sequence: establish a baseline, change one variable, observe the result, and only then expand the intervention.`,
+    `Background analysis ${turn + 1}: The remaining uncertainty is ownership. A workable solution should identify who acts, what evidence they collect, and when the council reviews the outcome.`,
+  ]
+
+  const perspective: Record<string, string> = {
+    Analytical: 'I am checking each step for unsupported assumptions.',
+    Idealistic: 'I am also preserving the larger human outcome, not just efficiency.',
+    Skeptical: 'I am actively looking for the counterexample that would break this plan.',
+    Curious: 'I am exploring an alternate path in case the obvious framing is too narrow.',
+    Empathetic: 'I am accounting for who carries the risk and who may be overlooked.',
+    Pragmatic: 'I am keeping the next action small enough to test and reverse.',
+  }
+
+  return `${phases[turn % phases.length]} ${perspective[bot.personality] ?? perspective.Analytical}`
 }
 
 const MAX_ROOMS = 4
@@ -537,6 +578,9 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
   const [roamingBots, setRoamingBots] = useState<RoamingBot[]>(() =>
     ROAMING_BOTS.map((bot, index) => ({ ...bot, currentRoom: index % bots.length })),
   )
+  const roamingBotsRef = useRef(roamingBots)
+  roamingBotsRef.current = roamingBots
+  const previousActiveRoomRef = useRef<number | null>(null)
 
   function getPlacers(currentRooms: Room[]): { q: number; r: number }[] {
     if (currentRooms.length >= MAX_ROOMS) return []
@@ -726,6 +770,52 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
     return () => window.clearInterval(interval)
   }, [])
 
+  const activeRoom = sidebarOpen ? selectedRoom : null
+
+  useEffect(() => {
+    const previousRoom = previousActiveRoomRef.current
+
+    setRooms(current => current.map((room, index) => {
+      if (index === previousRoom && previousRoom !== activeRoom && room.workStatus === 'queued') {
+        return { ...room, workStatus: 'working' }
+      }
+      if (index === activeRoom && room.workStatus === 'working') {
+        return { ...room, workStatus: 'queued' }
+      }
+      return room
+    }))
+
+    previousActiveRoomRef.current = activeRoom
+  }, [activeRoom])
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      setRooms(current => current.map((room, roomIndex) => {
+        if (room.workStatus !== 'working' || !room.workProblem) return room
+
+        const turn = room.workTurns ?? 0
+        const target = room.workTarget ?? 4
+        const isFinal = turn + 1 >= target
+        const visitors = roamingBotsRef.current.filter(bot => bot.currentRoom === roomIndex)
+        const participants: Bot[] = [bots[room.botIndex], ...visitors]
+        const speaker = participants[turn % participants.length]
+        const update = getAutonomousUpdate(speaker, room, turn, isFinal)
+
+        return {
+          ...room,
+          workStatus: isFinal ? 'solved' : 'working',
+          workTurns: turn + 1,
+          chatHistory: [
+            ...room.chatHistory,
+            { sender: 'bot', senderName: speaker.name, text: update },
+          ],
+        }
+      }))
+    }, 3500)
+
+    return () => window.clearInterval(interval)
+  }, [bots])
+
   // ─── Hit testing ─────────────────────────────────────────────────────────
 
   function canvasCoords(e: React.MouseEvent<HTMLCanvasElement>) {
@@ -886,11 +976,19 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
     if (!chatInput.trim() || selectedRoom === null || typing) return
     const text = chatInput.trim()
     const roomIndex = selectedRoom
+    const workTarget = 3 + Math.floor(Math.random() * 3)
     setChatInput('')
 
     setRooms(prev => prev.map((rm, i) =>
       i === roomIndex
-        ? { ...rm, chatHistory: [...rm.chatHistory, { sender: 'user', text }] }
+        ? {
+            ...rm,
+            chatHistory: [...rm.chatHistory, { sender: 'user', text }],
+            workStatus: 'queued',
+            workProblem: text,
+            workTurns: 0,
+            workTarget,
+          }
         : rm
     ))
     scrollToBottom()
@@ -932,6 +1030,7 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
   const currentVisitors = selectedRoom === null
     ? []
     : roamingBots.filter(bot => bot.currentRoom === selectedRoom)
+  const workingRoomCount = rooms.filter(room => room.workStatus === 'working').length
 
   useEffect(() => { scrollToBottom() }, [currentRoom?.chatHistory.length])
   useEffect(() => { draw() }, [rooms, selectedRoom, draw])
@@ -966,6 +1065,9 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
         <div className="hud-stat roaming-stat">
           ◇ Roaming agents: {roamingBots.length} active
         </div>
+        <div className="hud-stat council-stat">
+          ◌ Background councils: {workingRoomCount} reasoning
+        </div>
         <div className="hud-hint">
           Click a room to open its chat loop.<br />
           Drag rooms to rearrange the hive.<br />
@@ -982,6 +1084,16 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
           <div className="sidebar-topic">
             ◈ {currentRoom?.topic ?? '—'}
           </div>
+          {currentRoom?.workStatus && (
+            <div className={`council-status ${currentRoom.workStatus}`}>
+              <span className="council-status-signal" />
+              {currentRoom.workStatus === 'solved'
+                ? 'Solution reached'
+                : currentRoom.workStatus === 'working'
+                  ? 'Council reasoning in background'
+                  : 'Council paused while you are here'}
+            </div>
+          )}
           {currentBot && (
             <div style={{
               marginTop: '0.5rem',

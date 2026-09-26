@@ -226,6 +226,10 @@ html, body, #root {
   color: var(--accent-cyan);
 }
 
+.council-stat {
+  color: var(--accent-amber);
+}
+
 .hud-hint {
   font-size: 0.68rem;
   color: var(--text-muted);
@@ -286,6 +290,48 @@ html, body, #root {
   color: var(--accent-amber);
   letter-spacing: 0.1em;
   text-transform: uppercase;
+}
+
+.council-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.65rem;
+  padding: 0.25rem 0.45rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 2px;
+  color: var(--text-secondary);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.55rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.council-status-signal {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent-amber);
+}
+
+.council-status.working .council-status-signal {
+  box-shadow: var(--glow-green);
+  animation: councilPulse 1.4s ease-in-out infinite;
+}
+
+.council-status.solved {
+  color: var(--accent-green);
+  border-color: var(--accent-green);
+}
+
+.council-status.solved .council-status-signal {
+  background: var(--accent-green);
+}
+
+@keyframes councilPulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
 }
 
 .visitor-roster {
