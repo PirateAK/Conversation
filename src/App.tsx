@@ -125,83 +125,140 @@ function getBotResponse(
     .replace(/[^a-z0-9\s'-]/g, ' ')
     .split(/\s+/)
     .filter(word => word.length > 3 && !STOP_WORDS.has(word))
-  const focus = Array.from(new Set(terms)).slice(0, 2)
+  const focus = Array.from(new Set(terms)).slice(0, 3)
   const subject = focus.length
-    ? focus.map(word => `“${word}”`).join(' and ')
-    : topic?.toLowerCase() ?? 'the idea you raised'
-  const isQuestion = userText.includes('?')
+    ? focus.join(', ')
+    : topic?.toLowerCase() ?? 'the situation you described'
   const asksWhy = /\bwhy\b/i.test(userText)
   const asksHow = /\bhow\b/i.test(userText)
+  const asksWhether = /\b(can|could|should|would|is|are|do|does)\b/i.test(userText)
   const callbacks = history
     .filter(message => message.sender === 'user')
     .slice(-3, -1)
     .flatMap(message => message.text.toLowerCase().match(/[a-z]{5,}/g) ?? [])
   const callback = callbacks.find(word => terms.includes(word))
 
-  const openings: Record<string, string[]> = {
-    Analytical: [
-      `I see two layers in ${subject}: the claim itself and the assumptions holding it up.`,
-      `The useful signal in ${subject} is the relationship between cause, evidence, and outcome.`,
-      `Let's separate what we know about ${subject} from what we're inferring.`,
-    ],
-    Idealistic: [
-      `${subject} feels important because it asks what kind of future we want to make possible.`,
-      `There is a hopeful tension in ${subject}: constraints are real, but so is our capacity to redesign them.`,
-      `I keep returning to the human possibility inside ${subject}, not only the technical answer.`,
-    ],
-    Skeptical: [
-      `Before accepting the premise around ${subject}, I'd test where it stops being true.`,
-      `My first instinct is to ask what evidence would change our minds about ${subject}.`,
-      `${subject} may be right, but the strongest counterexample deserves a place in the discussion.`,
-    ],
-    Curious: [
-      `I'm curious about the connection you're making around ${subject}.`,
-      `${subject} opens several paths at once; the least obvious one may be the most revealing.`,
-      `What catches my attention in ${subject} is what hasn't been said yet.`,
-    ],
-    Empathetic: [
-      `I hear more than an abstract question in ${subject}; there is a lived consequence underneath it.`,
-      `${subject} can look very different depending on who carries the risk and who gets heard.`,
-      `The human part of ${subject} matters here as much as the cleanest explanation.`,
-    ],
-    Pragmatic: [
-      `I'd turn ${subject} into a small decision we can test rather than a perfect answer.`,
-      `The practical question around ${subject} is what we can observe, change, and measure next.`,
-      `${subject} becomes clearer if we define one constraint and one useful outcome.`,
-    ],
+  const mode = asksWhy ? 'why' : asksHow ? 'how' : asksWhether ? 'whether' : 'general'
+  const responses: Record<string, Record<string, string[]>> = {
+    Analytical: {
+      why: [
+        `The most likely explanation for ${subject} is a reinforcing loop: the initial condition changes behavior, that behavior strengthens the condition, and the cycle becomes self-sustaining.`,
+        `${subject} is probably not driven by one cause. Separate the trigger, the mechanism that keeps it going, and the outcome; evidence for each part will reveal where the explanation is weak.`,
+      ],
+      how: [
+        `Use a three-step method for ${subject}: establish a baseline, change one variable, and compare the result. Keeping the test narrow prevents correlation from being mistaken for cause.`,
+        `Break ${subject} into inputs, constraints, and a measurable result. Rank the constraints by impact, test the highest-impact one first, and preserve the result as the next baseline.`,
+      ],
+      whether: [
+        `My answer is conditionally yes. ${subject} is viable when the expected benefit can be measured, the main risk is reversible, and there is a defined point for stopping the attempt.`,
+        `The evidence supports a cautious yes for ${subject}, but only at limited scale first. A controlled comparison will show whether the apparent benefit survives outside the initial case.`,
+      ],
+      general: [
+        `The claim about ${subject} is plausible. Its strongest form is a testable one: define the expected change, the time window, and the observation that would prove it wrong.`,
+        `${subject} can be evaluated cleanly by separating facts from assumptions. Preserve the facts, rank the assumptions by uncertainty, and test the riskiest assumption first.`,
+      ],
+    },
+    Idealistic: {
+      why: [
+        `${subject} persists because systems tend to reward the outcomes they already produce. Changing it requires a better incentive as well as a shared picture of the outcome people are moving toward.`,
+        `The deeper cause of ${subject} is often a gap between present incentives and long-term values. People optimize for what is rewarded now, even when they prefer a different future.`,
+      ],
+      how: [
+        `Start ${subject} by describing the best credible outcome, then work backward to the smallest action that makes that future more likely. Give people a visible early win so cooperation can compound.`,
+        `Build a shared goal around ${subject}, invite the affected people into the design, and launch one small demonstration. A believable example creates more momentum than an abstract promise.`,
+      ],
+      whether: [
+        `Yes, ${subject} is possible if participation is genuine rather than symbolic. The design should distribute both the benefits and the power to revise the plan.`,
+        `I believe ${subject} can work, provided success includes human wellbeing rather than only speed or output. That broader measure prevents an efficient solution from becoming a harmful one.`,
+      ],
+      general: [
+        `${subject} is an opportunity to improve the system rather than merely patch the symptom. Design for dignity, shared ownership, and a result people can sustain after the initial effort ends.`,
+        `The promising direction for ${subject} is collective ownership. People support durable change when they can see themselves in the goal and influence how it is achieved.`,
+      ],
+    },
+    Skeptical: {
+      why: [
+        `The common explanation for ${subject} may be overstated. Before accepting it, rule out selection bias, missing baseline data, and the possibility that cause and effect have been reversed.`,
+        `${subject} may look causal because the visible events happen together. The decisive test is whether the outcome still appears when the supposed cause is absent or controlled.`,
+      ],
+      how: [
+        `Do not scale a solution for ${subject} yet. Define what failure looks like, run the cheapest test capable of producing that failure, and abandon the approach if it cannot clear that test.`,
+        `For ${subject}, begin with the strongest counterexample rather than the preferred plan. Any solution that survives that case is worth testing; one that avoids it is not ready.`,
+      ],
+      whether: [
+        `Not on the current premise alone. ${subject} needs independent evidence, a comparison case, and a clear account of who benefits before a confident yes is justified.`,
+        `Possibly, but the burden of proof remains unmet. Test ${subject} under adverse conditions; success only in the easiest case would be weak support.`,
+      ],
+      general: [
+        `${subject} contains an assumption that deserves scrutiny: that the visible pattern represents the whole system. Check missing cases and incentives before treating the pattern as reliable.`,
+        `I would withhold confidence in ${subject} until the claim names a falsifiable result. Without that, almost any outcome can be interpreted as success after the fact.`,
+      ],
+    },
+    Curious: {
+      why: [
+        `${subject} may emerge from an overlooked connection between environment and behavior. Compare cases where the outcome appears with similar cases where it does not; the difference is likely informative.`,
+      ],
+      how: [
+        `Explore ${subject} through two contrasting prototypes rather than one polished plan. The contrast will expose which feature actually creates value and may reveal a third option neither prototype assumed.`,
+      ],
+      whether: [
+        `${subject} appears possible, especially if the boundaries are treated as variables rather than fixed rules. A small exploratory trial can reveal which boundary is genuinely limiting.`,
+      ],
+      general: [
+        `${subject} becomes more useful when viewed from an adjacent field. Borrow a pattern from ecosystems: diversity, redundancy, and local feedback often make a solution more resilient.`,
+      ],
+    },
+    Empathetic: {
+      why: [
+        `${subject} often continues because its costs are unevenly distributed. The people with the least influence may carry the largest burden, so their experience is essential evidence rather than an afterthought.`,
+      ],
+      how: [
+        `Address ${subject} by mapping who is affected, listening first to the group carrying the greatest risk, and designing a low-risk trial with them. Adoption improves when the solution reflects lived constraints.`,
+      ],
+      whether: [
+        `${subject} can work if the people affected retain meaningful choice and a safe way to object. Without those safeguards, apparent agreement may only reflect unequal power.`,
+      ],
+      general: [
+        `The practical truth of ${subject} depends on its human impact. A useful solution should reduce the burden on the most affected group without quietly transferring that burden elsewhere.`,
+      ],
+    },
+    Pragmatic: {
+      why: [
+        `${subject} is likely being maintained by the path of least resistance. Existing tools, habits, and incentives make the current outcome easier than the preferred one.`,
+      ],
+      how: [
+        `For ${subject}, choose one owner, one measurable result, and a short review window. Run the smallest reversible version now, record the outcome, and either improve it or stop.`,
+      ],
+      whether: [
+        `Yes, if ${subject} can produce a useful result in a small trial without creating an irreversible cost. Treat the trial as a decision tool, not as a commitment to scale.`,
+      ],
+      general: [
+        `Convert ${subject} into an operational plan: name the owner, the first action, the success measure, and the review date. Anything not needed for that first test can wait.`,
+      ],
+    },
   }
 
-  const continuations = asksWhy
-    ? [
-        'A likely reason is that incentives and feedback loops reinforce each other, even when nobody intends the final result.',
-        'The cause is probably not singular; context, incentives, and timing are interacting.',
-      ]
-    : asksHow
-      ? [
-          'I would start with a reversible experiment, compare it with a baseline, and let the result shape the next step.',
-          'A workable path is to map the actors, identify the tightest constraint, and test one intervention at a time.',
-        ]
-      : isQuestion
-        ? [
-            'My provisional answer is yes, but only if we state the trade-off explicitly and watch for second-order effects.',
-            'I would not reduce it to yes or no; the answer changes with scale, context, and who bears the cost.',
-          ]
-        : [
-            'That framing is plausible, though it becomes stronger if we name the trade-off it creates.',
-            'The next useful move is to look for a concrete example that could either support or break the idea.',
-          ]
+  const domainLens: Record<string, string> = {
+    'Science & Geology': `From a geological lens, treat ${subject} as a layered system shaped by pressure, time, and boundary conditions rather than a single event.`,
+    'Advanced Mathematics': `Mathematically, define the variables and constraints around ${subject}; an answer is only stable if it still holds at the boundary cases.`,
+    'Global History': `Historically, ${subject} should be compared across periods and institutions so one culture's outcome is not mistaken for a universal rule.`,
+    Astronomy: `At astronomical scales, ${subject} is best understood through indirect evidence, competing models, and predictions that distinguish those models.`,
+    'Art Philosophy': `Aesthetically, ${subject} has both an intended meaning and an experienced meaning; a complete answer has to account for both.`,
+    'Open Inquiry': `A cross-domain comparison may reveal a mechanism for ${subject} that its usual framing hides.`,
+    'Human Context': `The result should be judged by how ${subject} changes people's actual choices, safety, and agency.`,
+    'Applied Systems': `The implementation test for ${subject} is whether it has a clear owner, observable feedback, and a reversible next step.`,
+  }
 
-  const closing = callback
-    ? `It also connects back to your earlier point about ${callback}; the two may be part of the same pattern.`
-    : topic
-      ? `Within ${topic.toLowerCase()}, what example would you use to pressure-test that view?`
-      : pick([
-          'Which part of that feels most consequential to you?',
-          'What experience led you to frame it that way?',
-          'Would you rather explore the risk or the opportunity first?',
-        ])
+  const personalityResponses = responses[bot.personality] ?? responses.Analytical
+  const directAnswer = pick(personalityResponses[mode])
+  const lens = domainLens[bot.expertise] ?? (topic
+    ? `In the context of ${topic.toLowerCase()}, the recommendation should be tested against a concrete case.`
+    : '')
+  const continuity = callback
+    ? `This also builds on your earlier point about ${callback}, but turns it into a concrete criterion rather than another open question.`
+    : ''
 
-  return `${pick(openings[bot.personality] ?? openings.Analytical)} ${pick(continuations)} ${closing}`
+  return [directAnswer, lens, continuity].filter(Boolean).join(' ')
 }
 
 function getAutonomousUpdate(
