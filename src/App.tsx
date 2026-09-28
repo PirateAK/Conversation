@@ -114,12 +114,40 @@ function pick<T>(items: T[]): T {
   return items[Math.floor(Math.random() * items.length)]
 }
 
+function getKnownFactualResponse(bot: Bot, userText: string): string | null {
+  const normalized = userText.toLowerCase()
+  const asksAboutSunDistance = normalized.includes('sun')
+    && (
+      normalized.includes('distance')
+      || normalized.includes('how close')
+      || normalized.includes('spacecraft')
+    )
+
+  if (!asksAboutSunDistance) return null
+
+  const facts = 'Earth is about 149.6 million km (93 million miles), or 1 astronomical unit, from the Sun on average. Sunlight takes roughly 8 minutes 20 seconds to reach us.'
+  const currentLimit = 'The closest demonstrated approach is NASA’s uncrewed Parker Solar Probe: about 6.1 million km (3.8 million miles) above the visible solar surface at perihelion. Its carbon-composite heat shield faces temperatures near 1,400°C while keeping the instruments behind it near room temperature.'
+  const perspective: Record<string, string> = {
+    Analytical: 'That closest approach is roughly 4% of the Earth–Sun distance. It is a proven operating point for one purpose-built probe, not a universal safe distance for other spacecraft.',
+    Idealistic: 'Future probes may go closer with better heat rejection, autonomous navigation, and shielding, but today Parker defines the demonstrated frontier.',
+    Skeptical: '“Safe” needs qualification: Parker survives only while correctly oriented behind its shield. A conventional satellite would fail much farther out, and no present crewed spacecraft is designed for this trajectory.',
+    Curious: 'The limiting problem is not simply temperature; solar radiation, charged particles, communications geometry, and keeping the shield precisely pointed all matter.',
+    Empathetic: 'For people, the answer is very different: no current crewed spacecraft has the radiation protection, thermal system, or mission design required to approach as closely as Parker.',
+    Pragmatic: 'With today’s hardware, the defensible flight envelope is Parker’s proven 6.1-million-km approach for an uncrewed, specially shielded probe. Other craft should not use that figure without equivalent protection.',
+  }
+
+  return `${facts} ${currentLimit} ${perspective[bot.personality] ?? perspective.Analytical}`
+}
+
 function getBotResponse(
   bot: Bot,
   topic: string | undefined,
   userText: string,
   history: Message[],
 ): string {
+  const factualResponse = getKnownFactualResponse(bot, userText)
+  if (factualResponse) return factualResponse
+
   const terms = userText
     .toLowerCase()
     .replace(/[^a-z0-9\s'-]/g, ' ')
