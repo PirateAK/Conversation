@@ -317,8 +317,8 @@ function SetupOverlay({ onEnter }: { onEnter: (p: Player, bots: Bot[]) => void }
 
         {/* Player Section */}
         <SectionLabel label="01 — Player Avatar" />
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginTop: '1rem' }}>
-          <div style={{ gridColumn: '1 / -1' }}>
+        <div className="setup-fields-grid">
+          <div className="field-span-all">
             <label className="form-label">Avatar Name</label>
             <input
               className="form-input"
@@ -346,7 +346,7 @@ function SetupOverlay({ onEnter }: { onEnter: (p: Player, bots: Bot[]) => void }
               <option>Brown</option><option>Black</option><option>Blonde</option><option>Red</option>
             </select>
           </Field>
-          <div style={{ gridColumn: '1 / -1' }}>
+          <div className="field-span-all">
             <Field label="Apparel Style">
               <select className="form-input" value={player.apparel} onChange={e => updatePlayer('apparel', e.target.value)}>
                 <option>Casual Hoodie</option>
@@ -366,8 +366,8 @@ function SetupOverlay({ onEnter }: { onEnter: (p: Player, bots: Bot[]) => void }
           {bots.map((bot, i) => (
             <div key={i} className="bot-card">
               <div className="bot-index-badge">BOT-0{i + 1}</div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem' }}>
-                <div style={{ gridColumn: '1 / -1' }}>
+              <div className="bot-fields-grid">
+                <div className="field-span-all">
                   <label className="form-label">Bot Name</label>
                   <input className="form-input" placeholder={`Designation ${i + 1}...`}
                     value={bot.name} onChange={e => updateBot(i, 'name', e.target.value)} />

@@ -51,9 +51,10 @@ html, body, #root {
   background: #0f172a;
   z-index: 100;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   overflow-y: auto;
+  padding: 2rem 1rem;
   transition: opacity 0.6s ease, transform 0.6s ease;
 }
 
@@ -64,15 +65,33 @@ html, body, #root {
 }
 
 .setup-card {
-  width: 100%;
+  width: min(100%, 860px);
   max-width: 860px;
-  margin: 2rem auto;
+  margin: auto;
   padding: 2.5rem;
   background: #0b0f19;
   border: 1px solid var(--border-active);
   border-radius: 2px;
   box-shadow: var(--glow-cyan), inset 0 0 60px rgba(56, 189, 248, 0.03);
   position: relative;
+}
+
+.setup-fields-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.bot-fields-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.field-span-all {
+  grid-column: 1 / -1;
+  min-width: 0;
 }
 
 .setup-card::before {
@@ -572,7 +591,10 @@ canvas {
 
 /* Responsive */
 @media (max-width: 640px) {
-  .setup-card { padding: 1.5rem; margin: 1rem; }
+  .setup-overlay { padding: 0.75rem; }
+  .setup-card { padding: 1.25rem; margin: 0 auto; }
+  .setup-fields-grid,
+  .bot-fields-grid { grid-template-columns: minmax(0, 1fr); }
   .sidebar { width: 100%; }
   .hud { left: 0.75rem; top: 0.75rem; max-width: 220px; }
 }
