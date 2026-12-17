@@ -1,4 +1,9 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
+import {
+  loadCentralNexus,
+  sendCentralNexusMessage,
+  type PersistentMessage,
+} from './supabaseApi'
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -21,6 +26,8 @@ interface Message {
   sender: 'user' | 'bot'
   text: string
   senderName?: string
+  id?: string
+  createdAt?: string
 }
 
 interface Room {
@@ -659,6 +666,8 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [chatInput, setChatInput] = useState('')
   const [typing, setTyping] = useState(false)
+  const [persistentRoomLoading, setPersistentRoomLoading] = useState(true)
+  const [persistentRoomError, setPersistentRoomError] = useState<string | null>(null)
   const chatLogRef = useRef<HTMLDivElement>(null)
   const [roamingBots, setRoamingBots] = useState<RoamingBot[]>(() =>
     ROAMING_BOTS.map((bot, index) => ({ ...bot, currentRoom: index % bots.length })),
@@ -666,6 +675,33 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
   const roamingBotsRef = useRef(roamingBots)
   roamingBotsRef.current = roamingBots
   const previousActiveRoomRef = useRef<number | null>(null)
+
+  const applyPersistentMessages = useCallback((messages: PersistentMessage[]) => {
+    setRooms(current => current.map((room, index) =>
+      index === 0 ? { ...room, chatHistory: messages } : room
+    ))
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    loadCentralNexus()
+      .then(messages => {
+        if (!cancelled) {
+          applyPersistentMessages(messages)
+          setPersistentRoomError(null)
+        }
+      })
+      .catch(error => {
+        if (!cancelled) {
+          setPersistentRoomError(error instanceof Error ? error.message : 'Unable to load persistent history.')
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setPersistentRoomLoading(false)
+      })
+
+    return () => { cancelled = true }
+  }, [applyPersistentMessages])
 
   function getPlacers(currentRooms: Room[]): { q: number; r: number }[] {
     if (currentRooms.length >= MAX_ROOMS) return []
@@ -1057,27 +1093,52 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
     })
   }
 
-  function sendMessage() {
+  async function sendMessage() {
     if (!chatInput.trim() || selectedRoom === null || typing) return
     const text = chatInput.trim()
     const roomIndex = selectedRoom
     const workTarget = 3 + Math.floor(Math.random() * 3)
     setChatInput('')
+    setPersistentRoomError(null)
 
     setRooms(prev => prev.map((rm, i) =>
       i === roomIndex
         ? {
             ...rm,
             chatHistory: [...rm.chatHistory, { sender: 'user', text }],
-            workStatus: 'queued',
-            workProblem: text,
-            workTurns: 0,
-            workTarget,
+            ...(roomIndex === 0
+              ? {}
+              : {
+                  workStatus: 'queued' as const,
+                  workProblem: text,
+                  workTurns: 0,
+                  workTarget,
+                }),
           }
         : rm
     ))
     scrollToBottom()
     setTyping(true)
+
+    if (roomIndex === 0) {
+      try {
+        const messages = await sendCentralNexusMessage({
+          jobId: crypto.randomUUID(),
+          text,
+          playerName: player.name,
+          bot: bots[0],
+        })
+        applyPersistentMessages(messages)
+      } catch (error) {
+        setPersistentRoomError(
+          error instanceof Error ? error.message : 'The resident AI could not respond.',
+        )
+      } finally {
+        setTyping(false)
+        scrollToBottom()
+      }
+      return
+    }
 
     setTimeout(() => {
       setRooms(prev => {
@@ -1179,6 +1240,16 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
                   : 'Council paused while you are here'}
             </div>
           )}
+          {selectedRoom === 0 && (
+            <div className={`persistent-status${persistentRoomError ? ' error' : ''}`}>
+              <span className="persistent-status-signal" />
+              {persistentRoomLoading
+                ? 'Connecting to persistent channel'
+                : persistentRoomError
+                  ? persistentRoomError
+                  : 'Supabase memory online · Grok resident'}
+            </div>
+          )}
           {currentBot && (
             <div style={{
               marginTop: '0.5rem',
@@ -1247,7 +1318,11 @@ function World({ player, bots }: { player: Player; bots: Bot[] }) {
             onKeyDown={handleKeyDown}
             disabled={typing}
           />
-          <button className="chat-send" onClick={sendMessage} disabled={typing}>
+          <button
+            className="chat-send"
+            onClick={sendMessage}
+            disabled={typing || (selectedRoom === 0 && persistentRoomLoading)}
+          >
             SEND
           </button>
         </div>
