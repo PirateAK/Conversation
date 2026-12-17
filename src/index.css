@@ -348,6 +348,30 @@ html, body, #root {
   background: var(--accent-green);
 }
 
+.persistent-status {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.55rem;
+  color: var(--accent-green);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.58rem;
+  letter-spacing: 0.06em;
+}
+
+.persistent-status.error {
+  color: #f87171;
+}
+
+.persistent-status-signal {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 7px currentColor;
+  flex: 0 0 auto;
+}
+
 @keyframes councilPulse {
   0%, 100% { opacity: 0.35; }
   50% { opacity: 1; }
